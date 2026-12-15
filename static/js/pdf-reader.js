@@ -5,6 +5,17 @@
 const DB_NAME = "chessreader-pdf";
 const STORE = "documents";
 
+/**
+ * @template {HTMLElement} T
+ * @param {string} id
+ * @returns {T}
+ */
+function el(id) {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Missing element #${id}`);
+  return /** @type {T} */ (node);
+}
+
 /** @returns {Promise<IDBDatabase>} */
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -17,11 +28,12 @@ function openDb() {
   });
 }
 
-/**
- * @param {IDBDatabase} db
- * @param {PdfRecordType} record
- */
-function putRecord(db, record) {
+/** @type {Promise<IDBDatabase>} */
+const dbPromise = openDb();
+
+/** @param {PdfRecordType} record */
+async function putRecord(record) {
+  const db = await dbPromise;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     tx.objectStore(STORE).put(record);
@@ -30,13 +42,26 @@ function putRecord(db, record) {
   });
 }
 
+/**
+ * @param {string} id
+ * @returns {Promise<PdfRecordType|undefined>}
+ */
+async function getRecord(id) {
+  const db = await dbPromise;
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE, "readonly").objectStore(STORE).get(id);
+    req.onsuccess = () => resolve(/** @type {PdfRecordType|undefined} */ (req.result));
+    req.onerror = () => reject(req.error);
+  });
+}
+
 /** @returns {Promise<PdfRecordType[]>} */
 async function listRecords() {
-  const db = await openDb();
+  const db = await dbPromise;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readonly");
-    const req = tx.objectStore(STORE).getAll();
-    req.onsuccess = () => resolve(/** @type {PdfRecordType[]} */ (req.result));
+    const req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+    req.onsuccess = () =>
+      resolve(/** @type {PdfRecordType[]} */ (req.result).sort((a, b) => a.addedAt - b.addedAt));
     req.onerror = () => reject(req.error);
   });
 }
@@ -45,64 +70,94 @@ async function listRecords() {
 /** @type {string|null} */ let currentId = null;
 let currentPage = 1;
 let currentZoom = 1;
-/** @type {IDBDatabase|null} */ let db = null;
+/** @type {any} */ let renderTask = null;
+let renderSeq = 0;
 
-const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("pdf-canvas"));
+const canvas = /** @type {HTMLCanvasElement} */ (el("pdf-canvas"));
 const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
-const pageInfo = /** @type {HTMLElement} */ (document.getElementById("pdf-page-info"));
-const zoomInfo = /** @type {HTMLElement} */ (document.getElementById("pdf-zoom-info"));
-const statusEl = /** @type {HTMLElement} */ (document.getElementById("pdf-status"));
-const listEl = /** @type {HTMLElement} */ (document.getElementById("pdf-list"));
-const uploadInput = /** @type {HTMLInputElement} */ (document.getElementById("pdf-upload"));
-const prevBtn = /** @type {HTMLButtonElement} */ (document.getElementById("pdf-prev"));
-const nextBtn = /** @type {HTMLButtonElement} */ (document.getElementById("pdf-next"));
-const zoomInBtn = /** @type {HTMLButtonElement} */ (document.getElementById("pdf-zoom-in"));
-const zoomOutBtn = /** @type {HTMLButtonElement} */ (document.getElementById("pdf-zoom-out"));
+const pageInfo = el("pdf-page-info");
+const zoomInfo = el("pdf-zoom-info");
+const statusEl = el("pdf-status");
+const listEl = el("pdf-list");
+const uploadInput = /** @type {HTMLInputElement} */ (el("pdf-upload"));
+const prevBtn = /** @type {HTMLButtonElement} */ (el("pdf-prev"));
+const nextBtn = /** @type {HTMLButtonElement} */ (el("pdf-next"));
+const zoomInBtn = /** @type {HTMLButtonElement} */ (el("pdf-zoom-in"));
+const zoomOutBtn = /** @type {HTMLButtonElement} */ (el("pdf-zoom-out"));
 
 /** @param {string} msg */
 function setStatus(msg) {
   statusEl.textContent = msg;
 }
 
+function updateControls() {
+  const pages = pdfDoc ? pdfDoc.numPages : 0;
+  pageInfo.textContent = pdfDoc ? `${currentPage} / ${pages}` : "— / —";
+  zoomInfo.textContent = `${Math.round(currentZoom * 100)}%`;
+  prevBtn.disabled = !pdfDoc || currentPage <= 1;
+  nextBtn.disabled = !pdfDoc || currentPage >= pages;
+}
+
 async function renderPage() {
   if (!pdfDoc) return;
+  const seq = ++renderSeq;
+
+  // pdf.js refuses to draw twice on one canvas at once: cancel the previous render first.
+  if (renderTask) {
+    renderTask.cancel();
+    try { await renderTask.promise; } catch { /* RenderingCancelledException */ }
+    renderTask = null;
+  }
+  if (seq !== renderSeq) return; // a newer render superseded this one
+
   const page = await pdfDoc.getPage(currentPage);
+  if (seq !== renderSeq) return;
   const viewport = page.getViewport({ scale: currentZoom * 1.5 });
   canvas.width = viewport.width;
   canvas.height = viewport.height;
-  await page.render({ canvasContext: ctx, viewport }).promise;
-  pageInfo.textContent = `${currentPage} / ${pdfDoc.numPages}`;
-  zoomInfo.textContent = `${Math.round(currentZoom * 100)}%`;
-  prevBtn.disabled = currentPage <= 1;
-  nextBtn.disabled = currentPage >= pdfDoc.numPages;
+
+  renderTask = page.render({ canvasContext: ctx, viewport });
+  try {
+    await renderTask.promise;
+  } catch (err) {
+    if (/** @type {any} */ (err)?.name !== "RenderingCancelledException") throw err;
+    return;
+  }
+  updateControls();
 }
 
 /** @param {PdfRecordType} record */
 async function loadDocument(record) {
-  currentId = record.id;
-  currentPage = record.page || 1;
-  currentZoom = record.zoom || 1;
-  const data = await record.blob.arrayBuffer();
-  const pdfjsLib = /** @type {any} */ (window).pdfjsLib;
-  pdfDoc = await pdfjsLib.getDocument({ data }).promise;
-  setStatus(record.name);
-  await renderPage();
-  highlightActive();
-  renderList();
+  try {
+    setStatus(`Loading ${record.name}…`);
+    const pdfjsLib = /** @type {any} */ (window).pdfjsLib;
+    const data = await record.blob.arrayBuffer();
+    const doc = await pdfjsLib.getDocument({ data }).promise;
+    pdfDoc = doc;
+    currentId = record.id;
+    currentPage = Math.min(Math.max(record.page || 1, 1), doc.numPages);
+    currentZoom = record.zoom || 1;
+    setStatus(record.name);
+    highlightActive();
+    updateControls();
+    await renderPage();
+  } catch (err) {
+    console.error(err);
+    setStatus(`Could not open ${record.name}: ${/** @type {any} */ (err)?.message ?? err}`);
+  }
 }
 
 async function saveProgress() {
-  if (!currentId || !db) return;
-  const records = await listRecords();
-  const rec = records.find((/** @type {PdfRecordType} */ r) => r.id === currentId);
+  if (!currentId) return;
+  const rec = await getRecord(currentId);
   if (!rec) return;
   rec.page = currentPage;
   rec.zoom = currentZoom;
-  await putRecord(db, rec);
+  await putRecord(rec);
 }
 
 function highlightActive() {
-  listEl.querySelectorAll("button").forEach((/** @type {any} */ btn) => {
+  listEl.querySelectorAll("button").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.id === currentId);
   });
 }
@@ -113,6 +168,7 @@ async function renderList() {
   for (const rec of records) {
     const btn = document.createElement("button");
     btn.textContent = rec.name;
+    btn.title = rec.name;
     btn.dataset.id = rec.id;
     btn.addEventListener("click", () => loadDocument(rec));
     listEl.appendChild(btn);
@@ -122,8 +178,11 @@ async function renderList() {
 
 uploadInput.addEventListener("change", async () => {
   const files = uploadInput.files;
-  if (!files) return;
+  if (!files || files.length === 0) return;
+  /** @type {PdfRecordType|null} */
+  let first = null;
   for (const file of Array.from(files)) {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) continue;
     const record = /** @type {PdfRecordType} */ ({
       id: crypto.randomUUID(),
       name: file.name,
@@ -132,28 +191,30 @@ uploadInput.addEventListener("change", async () => {
       zoom: 1,
       addedAt: Date.now(),
     });
-    if (db) await putRecord(db, record);
+    await putRecord(record);
+    first = first ?? record;
   }
   uploadInput.value = "";
-  renderList();
+  await renderList();
+  if (first) await loadDocument(first); // open what was just uploaded
 });
 
 prevBtn.addEventListener("click", async () => {
-  if (currentPage > 1) { currentPage--; await renderPage(); await saveProgress(); }
+  if (currentPage > 1) { currentPage--; updateControls(); await renderPage(); await saveProgress(); }
 });
 nextBtn.addEventListener("click", async () => {
-  if (pdfDoc && currentPage < pdfDoc.numPages) { currentPage++; await renderPage(); await saveProgress(); }
+  if (pdfDoc && currentPage < pdfDoc.numPages) { currentPage++; updateControls(); await renderPage(); await saveProgress(); }
 });
 zoomInBtn.addEventListener("click", async () => {
-  currentZoom = Math.min(currentZoom + 0.25, 4); await renderPage(); await saveProgress();
+  currentZoom = Math.min(currentZoom + 0.25, 4); updateControls(); await renderPage(); await saveProgress();
 });
 zoomOutBtn.addEventListener("click", async () => {
-  currentZoom = Math.max(currentZoom - 0.25, 0.5); await renderPage(); await saveProgress();
+  currentZoom = Math.max(currentZoom - 0.25, 0.5); updateControls(); await renderPage(); await saveProgress();
 });
 
-(async function init() {
-  db = await openDb();
-  renderList();
-})();
+renderList().catch((err) => {
+  console.error(err);
+  setStatus("Could not open local storage (IndexedDB).");
+});
 
 export {};

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from flaxon import Flaxon, Request
@@ -9,7 +10,8 @@ BASE_DIR = Path(__file__).parent
 
 app = Flaxon(
     "ChessReader",
-    debug=True,
+    # Set CHESSREADER_DEBUG=0 in production (debug mode exposes tracebacks).
+    debug=os.environ.get("CHESSREADER_DEBUG", "1") != "0",
     openapi={
         "title": "ChessReader API",
         "version": "1.0.0",
@@ -24,7 +26,7 @@ app.include_router(api_router)
 
 @app.get("/")
 async def home(request: Request):
-    return await request.render("base.html", {"title": "ChessReader"})
+    return await request.render("home.html", {"title": "ChessReader"})
 
 
 @app.get("/pdf")

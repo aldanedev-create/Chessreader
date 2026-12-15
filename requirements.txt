@@ -1,2 +1,2 @@
 flaxon[standard]
-python-chess
+chess>=1.10

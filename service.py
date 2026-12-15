@@ -1,7 +1,11 @@
-from flaxon import Router
+import io
+
+from flaxon import JSONResponse, Router
 from flaxon.validation import Schema, StrField
 
 router = Router(prefix="/api")
+
+PIECE_VALUES = {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9}
 
 
 class AnalyzeRequest(Schema):
@@ -16,9 +20,14 @@ def _get_chess():
     """Lazy import so the app still boots without python-chess installed."""
     try:
         import chess
+
         return chess
     except ImportError:
         return None
+
+
+def _error(message: str, status: int) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
 
 
 @router.get("/health")
@@ -36,28 +45,44 @@ async def health():
 async def analyze(data: AnalyzeRequest):
     chess = _get_chess()
     if chess is None:
-        return {"error": "python-chess not installed"}, 503
+        return _error("python-chess not installed", 503)
 
     try:
         board = chess.Board(data.fen)
     except ValueError as e:
-        return {"error": f"Invalid FEN: {e}"}, 400
+        return _error(f"Invalid FEN: {e}", 400)
+
+    # python-chess has no Board.is_draw(); build it the way chess.js does:
+    # stalemate, insufficient material, 50-move rule or threefold repetition.
+    is_draw = (
+        board.is_stalemate()
+        or board.is_insufficient_material()
+        or board.halfmove_clock >= 100
+        or board.is_repetition(3)
+    )
+
+    def material(color) -> int:
+        return sum(
+            len(board.pieces(chess.PIECE_SYMBOLS.index(sym), color)) * value
+            for sym, value in PIECE_VALUES.items()
+        )
+
+    def piece_count(color) -> int:
+        return sum(len(board.pieces(pt, color)) for pt in chess.PIECE_TYPES)
 
     return {
-        "fen": data.fen,
+        "fen": board.fen(),
         "turn": "white" if board.turn == chess.WHITE else "black",
         "is_check": board.is_check(),
         "is_checkmate": board.is_checkmate(),
         "is_stalemate": board.is_stalemate(),
-        "is_draw": board.is_draw(),
+        "is_draw": is_draw,
         "legal_moves": board.legal_moves.count(),
-        "material": {
-            "white": sum(
-                len(board.pieces(pt, chess.WHITE)) for pt in chess.PIECE_TYPES
-            ),
-            "black": sum(
-                len(board.pieces(pt, chess.BLACK)) for pt in chess.PIECE_TYPES
-            ),
+        # Point value (P=1, N/B=3, R=5, Q=9), kings excluded.
+        "material": {"white": material(chess.WHITE), "black": material(chess.BLACK)},
+        "piece_count": {
+            "white": piece_count(chess.WHITE),
+            "black": piece_count(chess.BLACK),
         },
     }
 
@@ -72,29 +97,27 @@ async def analyze(data: AnalyzeRequest):
 async def validate_pgn(data: PgnRequest):
     chess = _get_chess()
     if chess is None:
-        return {"error": "python-chess not installed"}, 503
+        return _error("python-chess not installed", 503)
 
-    import io
     import chess.pgn as pgn_mod
 
     game = pgn_mod.read_game(io.StringIO(data.pgn))
     if game is None:
         return {"valid": False, "error": "Could not parse PGN"}
 
+    # read_game() is lenient: illegal/unparseable moves do not raise, they are
+    # collected in game.errors and the movetext is truncated at that point.
     board = game.board()
-    move_count = 0
+    moves = 0
     for move in game.mainline_moves():
-        if move not in board.legal_moves:
-            return {
-                "valid": False,
-                "error": f"Illegal move at ply {move_count + 1}",
-                "move": str(move),
-            }
         board.push(move)
-        move_count += 1
+        moves += 1
 
-    return {
-        "valid": True,
-        "moves": move_count,
-        "final_fen": board.fen(),
-    }
+    if game.errors:
+        return {
+            "valid": False,
+            "error": f"Illegal or unparseable move after ply {moves}: {game.errors[0]}",
+            "moves": moves,
+        }
+
+    return {"valid": True, "moves": moves, "final_fen": board.fen()}

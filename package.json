@@ -1,0 +1,22 @@
+{
+  "name": "chessreader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ChessReader: 3D chess + PDF reader (Flaxon backend)",
+  "scripts": {
+    "build:vendor": "node scripts/build-vendor.mjs",
+    "build:css": "tailwindcss -c tailwind.config.cjs -i static/css/input.css -o static/css/tailwind.css --minify",
+    "build": "npm run build:vendor && npm run build:css",
+    "typecheck": "tsc -p jsconfig.json"
+  },
+  "devDependencies": {
+    "chess.js": "1.4.0",
+    "esbuild": "^0.25.0",
+    "js-chess-engine": "2.4.2",
+    "pdfjs-dist": "4.10.38",
+    "tailwindcss": "^3.4.17",
+    "three": "0.187.0",
+    "typescript": "^5.6.0"
+  }
+}

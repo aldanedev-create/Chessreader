@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto mt-8">
+  <h1 class="text-3xl font-bold mb-2">ChessReader</h1>
+  <p class="text-gray-600 mb-8">Read chess books and play out the positions on a 3D board.</p>
+  <div class="grid sm:grid-cols-2 gap-4">
+    <a href="/pdf" class="block bg-white rounded-lg p-6 shadow-sm hover:shadow-md transition-shadow">
+      <h2 class="font-semibold text-lg mb-1">PDF Reader</h2>
+      <p class="text-sm text-gray-600">Upload PDFs to a local library. Your page and zoom are remembered per document.</p>
+    </a>
+    <a href="/chess" class="block bg-white rounded-lg p-6 shadow-sm hover:shadow-md transition-shadow">
+      <h2 class="font-semibold text-lg mb-1">Chess</h2>
+      <p class="text-sm text-gray-600">Play a 3D board against the computer or a friend, and analyze any position.</p>
+    </a>
+  </div>
+</div>
+{% endblock %}
