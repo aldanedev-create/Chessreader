@@ -1,0 +1,2 @@
+flaxon[standard]
+python-chess

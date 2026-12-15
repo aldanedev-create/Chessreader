@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: '#1a1a2e',
+          },
+        },
+      },
+    };
+  </script>
+  {% block head %}{% endblock %}
+</head>
+<body class="font-sans bg-gray-100 text-gray-900">
+  <nav class="bg-brand px-6 py-3 flex gap-6">
+    <a href="/pdf" class="text-gray-200 hover:text-white font-medium transition-colors">PDF Reader</a>
+    <a href="/chess" class="text-gray-200 hover:text-white font-medium transition-colors">Chess</a>
+  </nav>
+  <main class="p-6 max-w-[1400px] mx-auto">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

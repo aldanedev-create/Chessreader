@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="flex gap-4 h-[calc(100vh-100px)]">
+  <aside class="w-[260px] bg-white rounded-lg p-4 overflow-y-auto shadow-sm">
+    <h3 class="font-semibold text-lg mb-2">Library</h3>
+    <input type="file" id="pdf-upload" accept=".pdf" multiple
+           class="block w-full text-sm text-gray-600 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-brand file:text-white file:cursor-pointer hover:file:bg-gray-800">
+    <hr class="my-3 border-gray-200">
+    <div id="pdf-list" class="space-y-1"></div>
+  </aside>
+
+  <section class="flex-1 bg-white rounded-lg flex flex-col overflow-hidden shadow-sm">
+    <div class="px-4 py-2 border-b border-gray-200 flex gap-2 items-center">
+      <button id="pdf-prev" disabled
+              class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded disabled:opacity-40 disabled:cursor-not-allowed">Prev</button>
+      <span id="pdf-page-info" class="text-sm text-gray-700">— / —</span>
+      <button id="pdf-next" disabled
+              class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded disabled:opacity-40 disabled:cursor-not-allowed">Next</button>
+      <button id="pdf-zoom-out"
+              class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded">−</button>
+      <span id="pdf-zoom-info" class="text-sm text-gray-700">100%</span>
+      <button id="pdf-zoom-in"
+              class="px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded">+</button>
+      <span id="pdf-status" class="ml-auto text-xs text-gray-500">No document</span>
+    </div>
+    <div class="flex-1 overflow-auto flex justify-center p-4 bg-[#525659]">
+      <canvas id="pdf-canvas" class="shadow-lg"></canvas>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+  import * as pdfjsLib from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.min.mjs";
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
+  window.pdfjsLib = pdfjsLib;
+  import("/static/js/pdf-reader.js");
+</script>
+{% endblock %}
